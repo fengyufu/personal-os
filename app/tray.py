@@ -1,4 +1,4 @@
-"""托盘图标（pystray）：只在 Windows 上启用。
+"""托盘图标（pystray）：Windows 任务栏托盘 / macOS 菜单栏。
 
 菜单：打开面板 / 上班·下班打卡 / 立即截图 / 暂停截图 / 恢复 / 退出。
 图标每分钟刷新一次颜色：上班中绿色，未上班灰色。
@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import logging
+import subprocess
 import sys
 import threading
 import webbrowser
@@ -24,7 +25,7 @@ REFRESH_SECONDS = 60
 
 def available() -> bool:
     """当前环境能不能用托盘。"""
-    if sys.platform != "win32":
+    if sys.platform not in ("win32", "darwin"):
         return False
     try:
         import pystray  # noqa: F401
@@ -50,6 +51,8 @@ def make_icon_image(clocked_in: bool):
 
 def _ask(prompt: str, title: str) -> str | None:
     """弹一个简单的文本输入框；取消返回 None。"""
+    if sys.platform == "darwin":
+        return _ask_mac(prompt, title)
     try:
         import tkinter as tk
         from tkinter import simpledialog
@@ -64,6 +67,27 @@ def _ask(prompt: str, title: str) -> str | None:
     except Exception:  # 没有 GUI 环境时不要让托盘菜单崩掉
         log.exception("弹出输入框失败")
         return None
+
+
+def _ask_mac(prompt: str, title: str) -> str | None:
+    """macOS 用 osascript 弹输入框。
+
+    不用 tkinter：菜单栏回调跑在 AppKit 事件循环里，再起一个 Tk 主循环容易卡死。
+    """
+    from .notify import _applescript_str
+
+    script = (
+        f"text returned of (display dialog {_applescript_str(prompt)} "
+        f'default answer "" with title {_applescript_str(title)})'
+    )
+    try:
+        result = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=600)
+    except Exception:
+        log.exception("弹出输入框失败")
+        return None
+    if result.returncode != 0:  # 点了「取消」
+        return None
+    return result.stdout.rstrip("\n")
 
 
 class TrayApp:
@@ -178,6 +202,18 @@ class TrayApp:
     def refresh(self, *_args) -> None:
         if not self.icon:
             return
+        if sys.platform == "darwin" and threading.current_thread() is not threading.main_thread():
+            # AppKit 只能在主线程改 UI，后台刷新线程要转交给主线程
+            try:
+                from PyObjCTools import AppHelper
+
+                AppHelper.callAfter(self._refresh_now)
+            except Exception:
+                log.debug("转交主线程刷新失败", exc_info=True)
+            return
+        self._refresh_now()
+
+    def _refresh_now(self) -> None:
         try:
             self.icon.icon = make_icon_image(self._clocked_in())
             self.icon.update_menu()

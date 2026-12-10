@@ -17,8 +17,8 @@ interval_minutes = 30
 keep_days = 30
 # JPEG 压缩质量
 quality = 70
-# 前台窗口标题包含这些关键词时跳过截图（隐私）
-exclude_apps = ["微信", "银行"]
+# 前台窗口标题包含这些关键词时跳过截图（隐私）；macOS 上也匹配应用名
+exclude_apps = ["微信", "WeChat", "银行"]
 
 [gist]
 # 只勾 gist 权限的 Personal Access Token，仅存本机
