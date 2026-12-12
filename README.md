@@ -1,6 +1,6 @@
 # Personal OS
 
-一个以 **Windows 主力电脑** 为中心的个人工作系统，核心作用是**提醒我把工作做完**。
+一个跑在 **Windows 主力电脑 / 出差用的 Mac** 上的个人工作系统，核心作用是**提醒我把工作做完**。
 
 - **上下班打卡**：上班时写「今天三件事」，下班写总结，自动统计工时
 - **任务 / 项目追踪**：到期提醒、项目进度、下一步做什么，切换项目不丢上下文
@@ -22,7 +22,9 @@
 
 ## 快速开始（M1 + M2）
 
-环境：Windows 11 + Python 3.11 及以上（Linux / macOS 也能跑，截图、托盘、通知是 Windows 专属）。
+环境：Windows 11 或 macOS + Python 3.11 及以上（Linux 也能跑，但没有托盘、通知和锁屏检测）。
+
+**Mac 用户直接看下面的「macOS 一键安装」。**
 
 ```bash
 # 1. 安装依赖
@@ -68,6 +70,33 @@ python -m app.main --no-browser   # 不自动打开浏览器
    - 添加参数：`-m app.main`
    - 起始于：`<personal-os 目录>`
 3. 勾选「如果任务失败，每隔 1 分钟重启一次」
+
+### macOS 一键安装（含开机自启）
+
+打开「终端」，粘贴：
+
+```bash
+git clone https://github.com/fengyufu/personal-os ~/personal-os && bash ~/personal-os/scripts/install_mac.sh
+```
+
+脚本会：找 Python 3.11+（没有会提示 `brew install python@3.12`）→ 建 `.venv` 装依赖 → 生成 `config.toml` →
+注册登录自启（`~/Library/LaunchAgents/com.personal-os.plist`）→ 启动并打开面板。
+
+- 菜单栏出现灰色圆点（上班后变绿）就是托盘，菜单和 Windows 一样
+- 第一次截图时系统会要「屏幕录制」权限：系统设置 → 隐私与安全性 → 屏幕录制 → 打开 Python，然后在菜单栏点「退出」再重新运行脚本
+- 通知默认用系统自带的 `osascript`；`brew install terminal-notifier` 后点通知能直接打开面板
+- 日志在 `data/logs/personal-os.log`
+- 取消自启：`bash ~/personal-os/scripts/install_mac.sh --uninstall`
+- 更新代码：`cd ~/personal-os && git pull && bash scripts/install_mac.sh`
+
+macOS 上的平台差异：
+
+| 功能 | macOS 实现 |
+|---|---|
+| 托盘 | pystray 菜单栏图标；打卡输入框用 `osascript` 弹窗 |
+| 通知 | `terminal-notifier`（有的话）→ 否则 `osascript display notification` |
+| 锁屏 / 屏保 | Quartz `CGSSessionScreenIsLocked`，或前台是 ScreenSaverEngine / loginwindow |
+| 隐私排除 | 匹配「应用名 - 窗口标题」，所以 `exclude_apps` 里写应用名（如 `WeChat`、`微信`）就行 |
 
 ### 换个数据位置
 
@@ -138,7 +167,8 @@ app/                 # 主力电脑程序
 ├─ notify.py         # 系统通知
 ├─ tray.py           # 托盘图标
 └─ web/              # 前端（原生 HTML/JS，无构建工具）
-tests/               # pytest（96 个用例，全部用临时库）
+scripts/install_mac.sh  # macOS 一键安装 + 登录自启
+tests/               # pytest（108 个用例，全部用临时库）
 agent/               # 服务器端用量上报（M4）
 docs/                # 架构文档与里程碑提示词
 ```
@@ -168,7 +198,7 @@ CRUD   /api/projects/{id}/logs      项目进度日志
 python -m pytest
 ```
 
-96 个用例，覆盖打卡跨零点、重复任务顺延、五条提醒规则、截图跳过与去重、调度间隔、新接口。
+108 个用例，覆盖打卡跨零点、重复任务顺延、五条提醒规则、截图跳过与去重、调度间隔、新接口、macOS 分支（用假的 Quartz/AppKit）。
 全部使用临时数据库和假的抓屏函数，不会碰你的 `data/`，也不会截你的屏。
 
 ## 数据安全

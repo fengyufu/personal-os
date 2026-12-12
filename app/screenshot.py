@@ -1,8 +1,8 @@
 """自动截图：抓全屏、去重、落库、清理。
 
 设计要点：
-- 平台相关代码集中在 `_foreground_window()` 里；非 Windows 返回 None 表示「未知」，
-  一律不跳过，保证 Linux/CI 上能跑测试。
+- 平台相关代码集中在 `_foreground_window()` 里（Windows / macOS 各一份）；其他平台返回
+  None 表示「未知」，一律不跳过，保证 Linux/CI 上能跑测试。
 - 截图只存本机 `data/screenshots/`，数据库存相对路径，绝不上传。
 - `grab_screen()` 是唯一真正抓屏的地方，测试里 monkeypatch 掉它即可。
 """
@@ -98,7 +98,10 @@ def _foreground_window() -> tuple[str, str] | None:
     """返回 (前台窗口标题, 进程名)；无法判断时返回 None（视为未知，不跳过）。
 
     Windows 上锁屏 / 屏保时拿不到前台窗口，或前台属于 LockApp.exe。
+    macOS 见 `_foreground_window_mac()`。
     """
+    if sys.platform == "darwin":
+        return _foreground_window_mac()
     if sys.platform != "win32":
         return None
     import ctypes
@@ -119,6 +122,49 @@ def _foreground_window() -> tuple[str, str] | None:
         return (buf.value, _process_name(pid.value) if pid.value else "")
     except Exception:  # 任何平台 API 异常都当作「未知」，宁可截图也不误跳过
         log.debug("前台窗口检测失败", exc_info=True)
+        return None
+
+
+# macOS 上屏保 / 登录窗口所属的进程名，前台是它们就当锁屏
+MAC_LOCK_APPS = {"ScreenSaverEngine", "loginwindow"}
+
+
+def _foreground_window_mac() -> tuple[str, str] | None:
+    """macOS：返回 (「应用名 - 窗口标题」, 应用名)；锁屏 / 屏保返回 ("", "")。
+
+    - 锁屏：Quartz 会话字典里的 CGSSessionScreenIsLocked
+    - 前台应用：NSWorkspace.frontmostApplication（不需要任何权限）
+    - 窗口标题：CGWindowList 里该应用最上层窗口的名字（需要「屏幕录制」权限，
+      截图本来就要这个权限；拿不到时只用应用名匹配排除列表）
+    """
+    try:
+        import Quartz
+        from AppKit import NSWorkspace
+
+        session = Quartz.CGSessionCopyCurrentDictionary() or {}
+        if session.get("CGSSessionScreenIsLocked") or session.get("CGSSessionOnConsoleKey") is False:
+            return ("", "")
+
+        front = NSWorkspace.sharedWorkspace().frontmostApplication()
+        if front is None:
+            return None
+        app_name = str(front.localizedName() or "")
+        if app_name in MAC_LOCK_APPS:
+            return ("", "")
+
+        window_title = ""
+        pid = front.processIdentifier()
+        options = Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements
+        for info in Quartz.CGWindowListCopyWindowInfo(options, Quartz.kCGNullWindowID) or []:
+            # 按前后顺序排列，第一个属于前台应用、在正常层级（0）的窗口就是当前窗口
+            if info.get("kCGWindowOwnerPID") == pid and info.get("kCGWindowLayer") == 0:
+                window_title = str(info.get("kCGWindowName") or "")
+                break
+
+        title = f"{app_name} - {window_title}" if window_title else app_name
+        return (title or "unknown", app_name)
+    except Exception:  # 没装 pyobjc 或 API 变化：当作「未知」，宁可截图也不误跳过
+        log.debug("macOS 前台窗口检测失败", exc_info=True)
         return None
 
 
